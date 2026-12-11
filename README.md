@@ -1,17 +1,18 @@
-# 5-in-1 Global AI Quote, Bill & Contract Auditor (FastAPI)
+# Global Auditor API — Gateway + Ops Dashboard Update
 
-Unified REST API exposing all 5 auditors for **RapidAPI**, **Zyla API Hub**, or your own websites (`garismart.pages.dev`, BuildSmart).
+## Files to copy into `C:\Users\Bonivee\global-auditor-api`
+- `app.py` (wires `install_gateway(app)` and `install_dashboard(app)`)
+- `fastapi_gateway.py` (API key + monthly quota enforcement for `/audit/*`)
+- `admin_dashboard.py` (protected `/admin/stats` + `/admin/leads/{id}` + `/dashboard`)
+- `dashboard.html` (single-page Ops & Revenue UI)
+- `requirements.txt` (adds `asyncpg>=0.30.0`)
 
-## Endpoints
-- `GET /health` — Health check
-- `POST /audit/construction` — Construction quotes, BOQs & tenders
-- `POST /audit/mechanic` — Auto mechanic quotes & parts markup
-- `POST /audit/solar` — Solar, battery & tender quotes
-- `POST /audit/medical` — Medical, dental & hospital bills
-- `POST /audit/lease` — Leases, tenancy & vendor contracts
+## Render Environment Variables (Required)
+Add these in Render -> `global-auditor-api` -> **Environment**:
+1. `DATABASE_URL` — your Postgres connection string (same DB where you ran `schema.sql`)
+2. `ADMIN_KEY` — a strong secret password/token you choose for `/dashboard`
+3. `GEMINI_API_KEY` — already set
 
-## Deploy in 2 Minutes (Render)
-1. Push these 4 files to a **Private** GitHub repo (e.g., `global-auditor-api`).
-2. In Render -> **New + -> Blueprint** (or Web Service) -> connect your repo.
-3. Add `GEMINI_API_KEY` under **Environment**.
-4. Copy your live `https://...onrender.com` URL and paste it into **RapidAPI** and **Zyla API Hub** (pricing: Free 10/mo, `$19/mo` Pro, `$79/mo` Ultra).
+## Deploy & Open
+1. Copy these 5 files into `C:\Users\Bonivee\global-auditor-api`, commit, and `git push`.
+2. Open `https://global-auditor-api.onrender.com/dashboard` and enter your `ADMIN_KEY`.

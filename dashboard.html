@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Auditor Ops & Revenue Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1f2937;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --good: #22c55e;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.45;
+    }
+    header {
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+      padding: 16px 24px; background: var(--surface); border-bottom: 1px solid var(--border);
+    }
+    header h1 { margin: 0; font-size: 1.15rem; font-weight: 700; }
+    .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    input, select, button {
+      background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 12px; font-size: 0.9rem;
+    }
+    button { cursor: pointer; font-weight: 600; }
+    button.primary { background: var(--accent); color: #082f49; border-color: var(--accent); }
+    button:hover { opacity: 0.92; }
+    main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 48px; }
+    .banner {
+      padding: 12px 16px; border-radius: 10px; background: var(--surface);
+      border: 1px solid var(--border); margin-bottom: 18px; display: flex; justify-content: space-between; align-items: center;
+    }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px; margin-bottom: 20px;
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+    }
+    .card .label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .card .value { font-size: 1.6rem; font-weight: 700; margin-top: 4px; }
+    .card .sub { font-size: 0.8rem; color: var(--muted); margin-top: 2px; }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+    .tab { background: var(--surface); border: 1px solid var(--border); color: var(--muted); }
+    .tab.active { background: var(--accent); color: #082f49; border-color: var(--accent); }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-bottom: 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; background: var(--surface); border-radius: 10px; overflow: hidden; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    th { background: var(--surface-2); color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; }
+    tr:last-child td { border-bottom: none; }
+    .pill {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600;
+    }
+    .pill.good { background: rgba(34,197,94,.15); color: var(--good); }
+    .pill.warn { background: rgba(245,158,11,.15); color: var(--warn); }
+    .pill.bad { background: rgba(239,68,68,.15); color: var(--bad); }
+    .pill.info { background: rgba(56,189,248,.15); color: var(--accent); }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+    .muted { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AI Document Auditor — Ops & Revenue</h1>
+    <div class="controls">
+      <input id="adminKeyInput" type="password" placeholder="Enter ADMIN_KEY" />
+      <button class="primary" onclick="saveKeyAndLoad()">Load Dashboard</button>
+      <button onclick="clearKey()">Lock</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="statusBanner" class="banner">
+      <span id="statusText">Enter your Render <code>ADMIN_KEY</code> above to load live Postgres metrics.</span>
+      <span id="healthBadge" class="pill info">Waiting</span>
+    </div>
+
+    <div id="kpiGrid" class="grid" style="display:none;"></div>
+
+    <div id="tabsBar" class="tabs" style="display:none;">
+      <button class="tab active" data-tab="overview" onclick="switchTab('overview')">Overview</button>
+      <button class="tab" data-tab="leads" onclick="switchTab('leads')">Leads Queue</button>
+      <button class="tab" data-tab="audits" onclick="switchTab('audits')">Audits & Feedback</button>
+      <button class="tab" data-tab="sales" onclick="switchTab('sales')">Sales & API Keys</button>
+      <button class="tab" data-tab="health" onclick="switchTab('health')">Health Checks</button>
+    </div>
+
+    <section id="tab-overview" class="panel active"></section>
+    <section id="tab-leads" class="panel"></section>
+    <section id="tab-audits" class="panel"></section>
+    <section id="tab-sales" class="panel"></section>
+    <section id="tab-health" class="panel"></section>
+  </main>
+
+  <script>
+    const KEY_STORAGE = "auditor_admin_key";
+    let cachedData = null;
+
+    function getKey() { return sessionStorage.getItem(KEY_STORAGE) || ""; }
+
+    function saveKeyAndLoad() {
+      const val = document.getElementById("adminKeyInput").value.trim();
+      if (val) sessionStorage.setItem(KEY_STORAGE, val);
+      loadStats();
+    }
+
+    function clearKey() {
+      sessionStorage.removeItem(KEY_STORAGE);
+      document.getElementById("adminKeyInput").value = "";
+      document.getElementById("kpiGrid").style.display = "none";
+      document.getElementById("tabsBar").style.display = "none";
+      document.getElementById("statusText").textContent = "Locked. Enter ADMIN_KEY to view metrics.";
+      document.getElementById("healthBadge").className = "pill info";
+      document.getElementById("healthBadge").textContent = "Locked";
+      ["overview","leads","audits","sales","health"].forEach(t => document.getElementById("tab-"+t).innerHTML = "");
+    }
+
+    function switchTab(name) {
+      document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+      document.querySelectorAll(".panel").forEach(p => p.classList.toggle("active", p.id === "tab-" + name));
+    }
+
+    function esc(s) {
+      if (s === null || s === undefined) return "";
+      return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+
+    function fmtNum(n, dec=0) {
+      if (n === null || n === undefined || isNaN(n)) return "—";
+      return Number(n).toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    }
+
+    function fmtDate(iso) {
+      if (!iso) return "—";
+      const d = new Date(iso);
+      return isNaN(d) ? esc(iso) : d.toLocaleString();
+    }
+
+    async function loadStats() {
+      const key = getKey();
+      if (!key) return;
+      document.getElementById("statusText").textContent = "Loading live metrics...";
+      try {
+        const res = await fetch("/admin/stats", { headers: { "x-admin-key": key } });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || "HTTP " + res.status);
+        }
+        cachedData = await res.json();
+        renderAll(cachedData);
+      } catch (e) {
+        document.getElementById("statusText").textContent = "Error: " + e.message;
+        document.getElementById("healthBadge").className = "pill bad";
+        document.getElementById("healthBadge").textContent = "Auth / DB Error";
+      }
+    }
+
+    async function setLeadStatus(id, status) {
+      const key = getKey();
+      const res = await fetch(`/admin/leads/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "x-admin-key": key },
+        body: JSON.stringify({ status })
+      });
+      if (res.ok) loadStats();
+    }
+
+    function renderAll(d) {
+      const k = d.kpis || {};
+      const h = d.latest_health;
+      document.getElementById("kpiGrid").style.display = "grid";
+      document.getElementById("tabsBar").style.display = "flex";
+      document.getElementById("statusText").textContent = "Connected to Postgres. Last refreshed: " + new Date().toLocaleTimeString();
+
+      const hb = document.getElementById("healthBadge");
+      if (!h) { hb.className = "pill warn"; hb.textContent = "No Health Logs"; }
+      else if (h.healthy) { hb.className = "pill good"; hb.textContent = "API Healthy"; }
+      else { hb.className = "pill bad"; hb.textContent = "API Degraded"; }
+
+      const passRate = k.audits_total ? Math.round((k.audits_ok / k.audits_total) * 100) : 0;
+      document.getElementById("kpiGrid").innerHTML = `
+        <div class="card"><div class="label">30d Revenue</div><div class="value">$${fmtNum(k.revenue_30d_usd, 2)}</div><div class="sub">All-time: $${fmtNum(k.revenue_all_usd, 2)} (${fmtNum(k.sales_count)} sales)</div></div>
+        <div class="card"><div class="label">Total Audits</div><div class="value">${fmtNum(k.audits_total)}</div><div class="sub">Last 7d: ${fmtNum(k.audits_7d)} · ${passRate}% ok</div></div>
+        <div class="card"><div class="label">API Keys / Calls</div><div class="value">${fmtNum(k.active_keys)}</div><div class="sub">${fmtNum(k.api_calls_month)} calls this month</div></div>
+        <div class="card"><div class="label">New Leads</div><div class="value">${fmtNum(k.leads_new)}</div><div class="sub">${fmtNum(k.leads_total)} total scraped</div></div>
+        <div class="card"><div class="label">WhatsApp & Data Moat</div><div class="value">${fmtNum(k.wa_messages_total)}</div><div class="sub">${fmtNum(k.feedback_count)} feedback · ${fmtNum(k.price_points_count)} price pts</div></div>
+      `;
+
+      // Overview
+      document.getElementById("tab-overview").innerHTML = `
+        <div class="split">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Niche</th><th>Audits</th><th>OK</th><th>Avg Flags</th></tr></thead>
+              <tbody>${(d.by_niche || []).map(r => `<tr><td>${esc(r.niche)}</td><td>${fmtNum(r.total)}</td><td>${fmtNum(r.ok_count)}</td><td>${esc(r.avg_flags)}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">No audits yet</td></tr>'}</tbody>
+            </table>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Channel</th><th>Audits</th></tr></thead>
+              <tbody>${(d.by_channel || []).map(r => `<tr><td>${esc(r.channel)}</td><td>${fmtNum(r.total)}</td></tr>`).join("") || '<tr><td colspan="2" class="muted">No channel data yet</td></tr>'}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
+
+      // Leads
+      document.getElementById("tab-leads").innerHTML = `
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>When</th><th>Niche / Market</th><th>Post</th><th>Status</th><th>Update</th></tr></thead>
+            <tbody>${(d.recent_leads || []).map(l => `
+              <tr>
+                <td class="muted">${fmtDate(l.created_at)}</td>
+                <td><strong>${esc(l.niche)}</strong><br><span class="muted">${esc(l.country)} (${esc(l.currency)})</span></td>
+                <td>${l.post_url ? `<a href="${esc(l.post_url)}" target="_blank" rel="noopener">${esc(l.post_title || l.post_url)}</a>` : esc(l.post_title)}</td>
+                <td><span class="pill ${l.status === 'new' ? 'warn' : l.status === 'posted' ? 'good' : 'info'}">${esc(l.status)}</span></td>
+                <td>
+                  <select onchange="setLeadStatus(${l.id}, this.value)">
+                    ${['new','drafted','posted','closed','ignored'].map(st => `<option value="${st}" ${l.status===st?'selected':''}>${st}</option>`).join("")}
+                  </select>
+                </td>
+              </tr>`).join("") || '<tr><td colspan="5" class="muted">No leads logged yet</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      `;
+
+      // Audits
+      document.getElementById("tab-audits").innerHTML = `
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>When</th><th>Channel / Niche</th><th>Country</th><th>Quoted vs Fair</th><th>Flags</th><th>Feedback</th></tr></thead>
+            <tbody>${(d.recent_audits || []).map(a => `
+              <tr>
+                <td class="muted">${fmtDate(a.created_at)}</td>
+                <td><strong>${esc(a.niche)}</strong><br><span class="muted">${esc(a.channel)}</span></td>
+                <td>${esc(a.country)} ${esc(a.currency)}</td>
+                <td>${fmtNum(a.quoted_total, 2)} → <strong>${fmtNum(a.fair_target_total, 2)}</strong></td>
+                <td><span class="pill ${a.ok ? 'good' : 'bad'}">${a.ok ? esc(a.flags)+' flags' : 'Failed'}</span></td>
+                <td>${a.feedback_rating ? `★ ${esc(a.feedback_rating)} — ${esc(a.feedback_note)}` : '<span class="muted">—</span>'}</td>
+              </tr>`).join("") || '<tr><td colspan="6" class="muted">No audits logged yet</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      `;
+
+      // Sales & Keys
+      document.getElementById("tab-sales").innerHTML = `
+        <div class="split">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Date</th><th>Buyer</th><th>Product / Plan</th><th>USD</th></tr></thead>
+              <tbody>${(d.recent_sales || []).map(s => `<tr><td class="muted">${fmtDate(s.created_at)}</td><td>${esc(s.email)}</td><td>${esc(s.product_name)} (${esc(s.plan)})</td><td>$${fmtNum(s.gross_usd, 2)}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">No sales yet</td></tr>'}</tbody>
+            </table>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Email</th><th>Plan</th><th>Usage (Mo)</th><th>Active</th></tr></thead>
+              <tbody>${(d.api_keys || []).map(k => `<tr><td>${esc(k.email)}</td><td>${esc(k.plan)}</td><td>${fmtNum(k.used_month)} / ${k.monthly_quota === null ? '∞' : fmtNum(k.monthly_quota)}</td><td><span class="pill ${k.active ? 'good' : 'bad'}">${k.active ? 'Active' : 'Off'}</span></td></tr>`).join("") || '<tr><td colspan="4" class="muted">No API keys yet</td></tr>'}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
+
+      // Health
+      document.getElementById("tab-health").innerHTML = `
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Checked</th><th>Status</th><th>/health</th><th>/audit</th><th>Detail</th></tr></thead>
+            <tbody>${(d.health_history || []).map(r => `
+              <tr>
+                <td class="muted">${fmtDate(r.checked_at)}</td>
+                <td><span class="pill ${r.healthy ? 'good' : 'bad'}">${r.healthy ? 'Healthy' : 'Down'}</span></td>
+                <td>${r.health_ok ? 'OK' : 'Fail'}</td>
+                <td>${r.audit_ok ? 'OK' : 'Fail'}</td>
+                <td>${esc(r.detail)}</td>
+              </tr>`).join("") || '<tr><td colspan="5" class="muted">No health checks logged yet</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      if (getKey()) loadStats();
+    });
+  </script>
+</body>
+</html>

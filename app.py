@@ -19,6 +19,12 @@ app = FastAPI(
     version="1.0.0",
 )
 
+from fastapi_gateway import install_gateway
+from admin_dashboard import install_dashboard
+
+install_gateway(app)
+install_dashboard(app)
+
 PRIMARY_MODEL = "gemini-3.8-flash"
 FALLBACK_MODEL = "gemini-3.5-flash-lite"
 MAX_INLINE_BYTES = 20 * 1024 * 1024
