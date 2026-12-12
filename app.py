@@ -461,24 +461,27 @@ async def save_lead(req: SaveLeadRequest):
 
 
 class ExternalAuditLogRequest(BaseModel):
-    site: str = Field(default="buildsmart-kenya")
+    site: Optional[str] = Field(default=None)
+    source_site: Optional[str] = Field(default=None)
     niche: str = Field(default="construction")
     country: str = Field(default="Kenya")
     currency: str = Field(default="KES")
     county: Optional[str] = Field(default=None)
+    document_type: Optional[str] = Field(default=None)
     email: Optional[str] = Field(default=None)
     whatsapp: Optional[str] = Field(default=None)
+    contact: Optional[str] = Field(default=None)
     text: Optional[str] = Field(default=None)
     quoted_total: Optional[float] = Field(default=None)
     fair_total: Optional[float] = Field(default=None)
-    flags: Optional[int] = Field(default=None)
+    flags: Optional[Any] = Field(default=None)
     ok: bool = Field(default=True)
     raw: Dict[str, Any] = Field(default_factory=dict)
 
 
 @app.post("/webhook/log-external-audit")
 async def log_external_audit(req: ExternalAuditLogRequest):
-    site_tag = (req.site or "buildsmart-kenya").strip() or "buildsmart-kenya"
+    site_tag = (req.site or req.source_site or "buildsmart-kenya").strip() or "buildsmart-kenya"
     niche = (req.niche or "construction").strip().lower() or "construction"
     country = (req.country or "Kenya").strip() or "Kenya"
     currency = (req.currency or "KES").strip() or "KES"
@@ -486,8 +489,27 @@ async def log_external_audit(req: ExternalAuditLogRequest):
     raw_payload.setdefault("source_site", site_tag)
     if req.county:
         raw_payload.setdefault("county", req.county)
+    if req.document_type:
+        raw_payload.setdefault("document_type", req.document_type)
 
-    contact_val = (req.whatsapp or req.email or "").strip()[:200] or None
+    if isinstance(req.flags, list):
+        flag_count = len(req.flags)
+        raw_payload.setdefault("flag_list", req.flags)
+    elif isinstance(req.flags, (int, float)):
+        flag_count = int(req.flags)
+    else:
+        flag_count = None
+
+    email = (req.email or "").strip()[:200] or None
+    whatsapp = (req.whatsapp or "").strip()[:40] or None
+    raw_contact = (req.contact or "").strip()[:200] or None
+    if raw_contact:
+        if "@" in raw_contact and not email:
+            email = raw_contact
+        elif not whatsapp:
+            whatsapp = raw_contact[:40]
+    contact_val = whatsapp or email or raw_contact
+
     conn = await _get_db_conn()
     try:
         row = await conn.fetchrow(
@@ -501,13 +523,11 @@ async def log_external_audit(req: ExternalAuditLogRequest):
             currency,
             req.quoted_total,
             req.fair_total,
-            req.flags,
+            flag_count,
             req.ok,
             contact_val,
             json.dumps(raw_payload),
         )
-        email = (req.email or "").strip()[:200] or None
-        whatsapp = (req.whatsapp or "").strip()[:40] or None
         if email or whatsapp:
             await conn.execute(
                 """
