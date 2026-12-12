@@ -67,6 +67,16 @@ class SiteLiveAuditRequest(BaseModel):
     context_hint: str = Field(default="Auto-detect", description="Optional category/role/goal hint")
 
 
+class SaveLeadRequest(BaseModel):
+    email: Optional[str] = Field(default=None, description="Lead email")
+    whatsapp: Optional[str] = Field(default=None, description="Lead WhatsApp")
+    site: str = Field(default="buildsmart-kenya", description="Source storefront tag")
+    niche: str = Field(default="construction", description="Audit niche")
+    country: str = Field(default="Kenya", description="Country")
+    currency: str = Field(default="KES", description="Currency")
+    text: Optional[str] = Field(default=None, description="Optional snippet")
+
+
 class PaystackUnlockRequest(BaseModel):
     reference: str = Field(..., description="Paystack transaction reference")
     audit_id: int = Field(..., description="Audit row ID to unlock")
@@ -295,6 +305,21 @@ async def site_live_audit(req: SiteLiveAuditRequest):
             currency,
             json.dumps(audit_result),
         )
+        if (req.email and req.email.strip()) or (req.whatsapp and req.whatsapp.strip()):
+            await conn.execute(
+                """
+                INSERT INTO leads (source, post_title, niche, country, currency, clean_text, email, whatsapp, status)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'new')
+                """,
+                f"web:{site_tag}",
+                f"Live Audit #{row['id']} ({site_tag})",
+                niche,
+                country,
+                currency,
+                clean_text[:1000],
+                (req.email or "").strip()[:200] or None,
+                (req.whatsapp or "").strip()[:40] or None,
+            )
     finally:
         await conn.close()
 
@@ -402,3 +427,34 @@ async def paystack_unlock_audit(req: PaystackUnlockRequest):
         "currency": row["currency"],
         "audit": raw_audit,
     }
+
+
+@app.post("/webhook/save-lead")
+async def save_lead(req: SaveLeadRequest):
+    email = (req.email or "").strip()[:200] or None
+    whatsapp = (req.whatsapp or "").strip()[:40] or None
+    if not email and not whatsapp:
+        raise HTTPException(status_code=400, detail="Provide 'email' or 'whatsapp'.")
+
+    site_tag = (req.site or "buildsmart-kenya").strip() or "buildsmart-kenya"
+    niche = (req.niche or "construction").strip().lower() or "construction"
+    conn = await _get_db_conn()
+    try:
+        row = await conn.fetchrow(
+            """
+            INSERT INTO leads (source, post_title, niche, country, currency, clean_text, email, whatsapp, status)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'new')
+            RETURNING id
+            """,
+            f"web:{site_tag}",
+            f"Website Lead ({site_tag})",
+            niche,
+            (req.country or "Kenya").strip() or "Kenya",
+            (req.currency or "KES").strip() or "KES",
+            (req.text or "").strip()[:1000] or None,
+            email,
+            whatsapp,
+        )
+    finally:
+        await conn.close()
+    return {"ok": True, "lead_id": row["id"]}
