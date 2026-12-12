@@ -10,6 +10,9 @@ from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
 
+# Errors worth retrying or falling back on: rate limit, overload, server errors, retired model
+RETRY_CODES = {404, 429, 500, 503, 504}
+
 app = FastAPI(
     title="5-in-1 Global AI Quote, Bill & Contract Auditor API",
     description=(
@@ -146,17 +149,17 @@ async def _run_audit(domain: str, req: AuditRequest, header_key: Optional[str]) 
             return result
         except Exception as exc:
             last_err = exc
+            code = getattr(exc, "code", None)
             msg = str(exc)
-            if "503" in msg or "429" in msg or "UNAVAILABLE" in msg:
+            if code in RETRY_CODES or "UNAVAILABLE" in msg or "RESOURCE_EXHAUSTED" in msg:
                 await asyncio.sleep(1.5)
                 continue
             raise HTTPException(status_code=502, detail=f"Model error: {msg}")
 
     raise HTTPException(status_code=503, detail=f"Upstream model unavailable: {last_err}")
 
-
 @app.get("/")
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 async def health():
     return {"status": "ok", "endpoints": ["/audit/construction", "/audit/mechanic", "/audit/solar", "/audit/medical", "/audit/lease"]}
 
