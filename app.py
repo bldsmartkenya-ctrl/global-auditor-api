@@ -469,6 +469,10 @@ class ExternalAuditLogRequest(BaseModel):
     email: Optional[str] = Field(default=None)
     whatsapp: Optional[str] = Field(default=None)
     text: Optional[str] = Field(default=None)
+    quoted_total: Optional[float] = Field(default=None)
+    fair_total: Optional[float] = Field(default=None)
+    flags: Optional[int] = Field(default=None)
+    ok: bool = Field(default=True)
     raw: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -483,17 +487,23 @@ async def log_external_audit(req: ExternalAuditLogRequest):
     if req.county:
         raw_payload.setdefault("county", req.county)
 
+    contact_val = (req.whatsapp or req.email or "").strip()[:200] or None
     conn = await _get_db_conn()
     try:
         row = await conn.fetchrow(
             """
-            INSERT INTO audits (niche, country, currency, raw)
-            VALUES ($1, $2, $3, $4::jsonb)
+            INSERT INTO audits (niche, country, currency, quoted_total, fair_target_total, flags, ok, contact, raw)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
             RETURNING id
             """,
             niche,
             country,
             currency,
+            req.quoted_total,
+            req.fair_total,
+            req.flags,
+            req.ok,
+            contact_val,
             json.dumps(raw_payload),
         )
         email = (req.email or "").strip()[:200] or None
