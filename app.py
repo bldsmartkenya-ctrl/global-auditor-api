@@ -458,3 +458,61 @@ async def save_lead(req: SaveLeadRequest):
     finally:
         await conn.close()
     return {"ok": True, "lead_id": row["id"]}
+
+
+class ExternalAuditLogRequest(BaseModel):
+    site: str = Field(default="buildsmart-kenya")
+    niche: str = Field(default="construction")
+    country: str = Field(default="Kenya")
+    currency: str = Field(default="KES")
+    county: Optional[str] = Field(default=None)
+    email: Optional[str] = Field(default=None)
+    whatsapp: Optional[str] = Field(default=None)
+    text: Optional[str] = Field(default=None)
+    raw: Dict[str, Any] = Field(default_factory=dict)
+
+
+@app.post("/webhook/log-external-audit")
+async def log_external_audit(req: ExternalAuditLogRequest):
+    site_tag = (req.site or "buildsmart-kenya").strip() or "buildsmart-kenya"
+    niche = (req.niche or "construction").strip().lower() or "construction"
+    country = (req.country or "Kenya").strip() or "Kenya"
+    currency = (req.currency or "KES").strip() or "KES"
+    raw_payload = dict(req.raw or {})
+    raw_payload.setdefault("source_site", site_tag)
+    if req.county:
+        raw_payload.setdefault("county", req.county)
+
+    conn = await _get_db_conn()
+    try:
+        row = await conn.fetchrow(
+            """
+            INSERT INTO audits (niche, country, currency, raw)
+            VALUES ($1, $2, $3, $4::jsonb)
+            RETURNING id
+            """,
+            niche,
+            country,
+            currency,
+            json.dumps(raw_payload),
+        )
+        email = (req.email or "").strip()[:200] or None
+        whatsapp = (req.whatsapp or "").strip()[:40] or None
+        if email or whatsapp:
+            await conn.execute(
+                """
+                INSERT INTO leads (source, post_title, niche, country, currency, clean_text, email, whatsapp, status)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'new')
+                """,
+                f"web:{site_tag}",
+                f"Portal Audit #{row['id']} ({site_tag})",
+                niche,
+                country,
+                currency,
+                (req.text or "").strip()[:1000] or None,
+                email,
+                whatsapp,
+            )
+    finally:
+        await conn.close()
+    return {"ok": True, "audit_id": row["id"]}
