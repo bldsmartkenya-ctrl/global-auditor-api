@@ -546,3 +546,211 @@ async def log_external_audit(req: ExternalAuditLogRequest):
     finally:
         await conn.close()
     return {"ok": True, "audit_id": row["id"]}
+
+
+KENYA_BENCHMARKS_2026 = {
+    "construction": {
+        "niche": "construction",
+        "title": "2026 Kenya Construction Material & Build Cost Benchmarks",
+        "country": "Kenya",
+        "currency": "KES",
+        "last_updated": "2026-12-14",
+        "web_tool": "https://buildsmart-kenya.pages.dev/portal",
+        "full_audit_endpoint": "https://global-auditor-api.onrender.com/audit/construction",
+        "items": [
+            {"item": "Cement (50kg bag, 32.5N/42.5N)", "unit": "bag", "fair_min": 740, "fair_max": 850, "notes": "Nairobi/Kiambu hardware; upcountry transport adds KSh 40-90"},
+            {"item": "Deformed Rebar D12 (12m)", "unit": "bar", "fair_min": 1200, "fair_max": 1420, "notes": "Check weight/gauge against KEBS standard"},
+            {"item": "Deformed Rebar D10 (12m)", "unit": "bar", "fair_min": 850, "fair_max": 1000, "notes": "Commonly padded in fundi BOQs"},
+            {"item": "Machine-Cut Building Stones (6x9)", "unit": "piece", "fair_min": 38, "fair_max": 52, "notes": "Delivered Kiambu/Nairobi; verify quarry distance"},
+            {"item": "River Sand", "unit": "tonne", "fair_min": 1900, "fair_max": 2400, "notes": "Watch for short-load lorry tonnage"},
+            {"item": "Standard Turnkey House Build (incl. 13% MEP)", "unit": "m2", "fair_min": 45000, "fair_max": 55000, "notes": "Economy ~35k-42k/m2; Luxury 75k+/m2"},
+        ],
+    },
+    "mechanic": {
+        "niche": "mechanic",
+        "title": "2026 Kenya Auto Clearing & Mechanic Price Benchmarks",
+        "country": "Kenya",
+        "currency": "KES",
+        "last_updated": "2026-12-14",
+        "web_tool": "https://gari-smart.pages.dev",
+        "full_audit_endpoint": "https://global-auditor-api.onrender.com/audit/mechanic",
+        "items": [
+            {"item": "Front Ceramic Brake Pads (Toyota Fielder/Axio/Harrier)", "unit": "set", "fair_min": 4500, "fair_max": 8500, "notes": "Watch for 2x-3x garage markups"},
+            {"item": "Full Minor Service (Synthetic Oil + Filters + Labor)", "unit": "service", "fair_min": 7500, "fair_max": 13500, "notes": "Check for double-billed labor"},
+            {"item": "OBD2 Computer Diagnostic Scan", "unit": "scan", "fair_min": 1500, "fair_max": 3000, "notes": "Often waived when repair is done at same garage"},
+            {"item": "KRA Import Declaration Fee (IDF)", "unit": "percent", "fair_min": 2.5, "fair_max": 2.5, "notes": "Statutory 2.5% of Customs Value"},
+            {"item": "KRA Railway Development Levy (RDL)", "unit": "percent", "fair_min": 2.0, "fair_max": 2.0, "notes": "Statutory 2.0% of Customs Value"},
+            {"item": "Mombasa Clearing Agent Fee (Standard Saloon/SUV)", "unit": "vehicle", "fair_min": 25000, "fair_max": 45000, "notes": "Exclude statutory KRA taxes & KPA storage"},
+        ],
+    },
+    "land": {
+        "niche": "land",
+        "title": "2026 Kenya Land Due Diligence, Stamp Duty & Legal Benchmarks",
+        "country": "Kenya",
+        "currency": "KES",
+        "last_updated": "2026-12-14",
+        "web_tool": "https://shambashield.pages.dev",
+        "full_audit_endpoint": "https://global-auditor-api.onrender.com/audit/lease",
+        "items": [
+            {"item": "Ardhisasa Official Title Search", "unit": "search", "fair_min": 500, "fair_max": 550, "notes": "Official Ministry of Lands statutory fee"},
+            {"item": "Stamp Duty (Urban / Municipality Land)", "unit": "percent", "fair_min": 4.0, "fair_max": 4.0, "notes": "Based on government valuer assessment"},
+            {"item": "Stamp Duty (Agricultural / Rural Land)", "unit": "percent", "fair_min": 2.0, "fair_max": 2.0, "notes": "Requires LCB consent within 6 months"},
+            {"item": "Standard Deposit Escrow Split", "unit": "percent", "fair_min": 10.0, "fair_max": 10.0, "notes": "Pay to advocates' joint stakeholder account, never vendor directly"},
+            {"item": "Spousal Consent (Matrimonial Property Act)", "unit": "requirement", "fair_min": 1, "fair_max": 1, "notes": "Mandatory check on all residential/matrimonial plots"},
+        ],
+    },
+    "freight": {
+        "niche": "freight",
+        "title": "2026 China & Dubai to Kenya Freight & CBM Benchmarks",
+        "country": "Kenya",
+        "currency": "KES",
+        "last_updated": "2026-12-14",
+        "web_tool": "https://global-auditor-api.onrender.com/docs",
+        "full_audit_endpoint": "https://global-auditor-api.onrender.com/audit/construction",
+        "items": [
+            {"item": "China to Nairobi Sea Freight (LCL, duties incl. consolidator)", "unit": "CBM", "fair_min": 58000, "fair_max": 70000, "notes": "Heavy cargo >400kg/CBM may attract surcharge"},
+            {"item": "China to Nairobi Air Cargo (General Goods)", "unit": "kg", "fair_min": 1550, "fair_max": 1850, "notes": "Billed on max(actual, L*W*H/6000)"},
+            {"item": "China to Nairobi Air Cargo (Electronics / DG)", "unit": "kg", "fair_min": 2300, "fair_max": 2700, "notes": "Batteries/liquids restricted on standard air"},
+        ],
+    },
+    "lease": {
+        "niche": "lease",
+        "title": "2026 Kenya Commercial Lease & Tenancy Benchmarks",
+        "country": "Kenya",
+        "currency": "KES",
+        "last_updated": "2026-12-14",
+        "web_tool": "https://global-auditor-api.onrender.com/docs",
+        "full_audit_endpoint": "https://global-auditor-api.onrender.com/audit/lease",
+        "items": [
+            {"item": "Annual Rent Escalation (Nairobi Commercial)", "unit": "percent_per_year", "fair_min": 5.0, "fair_max": 7.5, "notes": "Flag >=10% annual compounding"},
+            {"item": "Security Deposit", "unit": "months", "fair_min": 2, "fair_max": 3, "notes": "Verify refund timeline (30-60 days) & interest terms"},
+            {"item": "Cap 301 Protected Tenancy Threshold", "unit": "years", "fair_min": 0, "fair_max": 5, "notes": "Leases <=5 years without break clause trigger Cap 301"},
+        ],
+    },
+}
+
+
+@app.get("/benchmarks")
+async def list_benchmarks():
+    return {
+        "country": "Kenya",
+        "currency": "KES",
+        "last_updated": "2026-12-14",
+        "niches": list(KENYA_BENCHMARKS_2026.keys()),
+        "openapi_schema": "https://global-auditor-api.onrender.com/openapi.json",
+    }
+
+
+@app.get("/benchmarks/{niche}")
+async def get_benchmark(niche: str):
+    key = niche.strip().lower()
+    if key not in KENYA_BENCHMARKS_2026:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Unknown niche '{niche}'. Available: {', '.join(KENYA_BENCHMARKS_2026.keys())}",
+        )
+    return KENYA_BENCHMARKS_2026[key]
+
+
+KENYA_BENCHMARKS_2026 = {
+    "construction": {
+        "niche": "construction",
+        "title": "2026 Kenya Construction Material & Build Cost Benchmarks",
+        "country": "Kenya",
+        "currency": "KES",
+        "last_updated": "2026-12-14",
+        "web_tool": "https://buildsmart-kenya.pages.dev/portal",
+        "full_audit_endpoint": "https://global-auditor-api.onrender.com/audit/construction",
+        "items": [
+            {"item": "Cement (50kg bag, 32.5N/42.5N)", "unit": "bag", "fair_min": 740, "fair_max": 850, "notes": "Nairobi/Kiambu hardware; upcountry transport adds KSh 40-90"},
+            {"item": "Deformed Rebar D12 (12m)", "unit": "bar", "fair_min": 1200, "fair_max": 1420, "notes": "Check weight/gauge against KEBS standard"},
+            {"item": "Deformed Rebar D10 (12m)", "unit": "bar", "fair_min": 850, "fair_max": 1000, "notes": "Commonly padded in fundi BOQs"},
+            {"item": "Machine-Cut Building Stones (6x9)", "unit": "piece", "fair_min": 38, "fair_max": 52, "notes": "Delivered Kiambu/Nairobi; verify quarry distance"},
+            {"item": "River Sand", "unit": "tonne", "fair_min": 1900, "fair_max": 2400, "notes": "Watch for short-load lorry tonnage"},
+            {"item": "Standard Turnkey House Build (incl. 13% MEP)", "unit": "m2", "fair_min": 45000, "fair_max": 55000, "notes": "Economy ~35k-42k/m2; Luxury 75k+/m2"},
+        ],
+    },
+    "mechanic": {
+        "niche": "mechanic",
+        "title": "2026 Kenya Auto Clearing & Mechanic Price Benchmarks",
+        "country": "Kenya",
+        "currency": "KES",
+        "last_updated": "2026-12-14",
+        "web_tool": "https://gari-smart.pages.dev",
+        "full_audit_endpoint": "https://global-auditor-api.onrender.com/audit/mechanic",
+        "items": [
+            {"item": "Front Ceramic Brake Pads (Toyota Fielder/Axio/Harrier)", "unit": "set", "fair_min": 4500, "fair_max": 8500, "notes": "Watch for 2x-3x garage markups"},
+            {"item": "Full Minor Service (Synthetic Oil + Filters + Labor)", "unit": "service", "fair_min": 7500, "fair_max": 13500, "notes": "Check for double-billed labor"},
+            {"item": "OBD2 Computer Diagnostic Scan", "unit": "scan", "fair_min": 1500, "fair_max": 3000, "notes": "Often waived when repair is done at same garage"},
+            {"item": "KRA Import Declaration Fee (IDF)", "unit": "percent", "fair_min": 2.5, "fair_max": 2.5, "notes": "Statutory 2.5% of Customs Value"},
+            {"item": "KRA Railway Development Levy (RDL)", "unit": "percent", "fair_min": 2.0, "fair_max": 2.0, "notes": "Statutory 2.0% of Customs Value"},
+            {"item": "Mombasa Clearing Agent Fee (Standard Saloon/SUV)", "unit": "vehicle", "fair_min": 25000, "fair_max": 45000, "notes": "Exclude statutory KRA taxes & KPA storage"},
+        ],
+    },
+    "land": {
+        "niche": "land",
+        "title": "2026 Kenya Land Due Diligence, Stamp Duty & Legal Benchmarks",
+        "country": "Kenya",
+        "currency": "KES",
+        "last_updated": "2026-12-14",
+        "web_tool": "https://shambashield.pages.dev",
+        "full_audit_endpoint": "https://global-auditor-api.onrender.com/audit/lease",
+        "items": [
+            {"item": "Ardhisasa Official Title Search", "unit": "search", "fair_min": 500, "fair_max": 550, "notes": "Official Ministry of Lands statutory fee"},
+            {"item": "Stamp Duty (Urban / Municipality Land)", "unit": "percent", "fair_min": 4.0, "fair_max": 4.0, "notes": "Based on government valuer assessment"},
+            {"item": "Stamp Duty (Agricultural / Rural Land)", "unit": "percent", "fair_min": 2.0, "fair_max": 2.0, "notes": "Requires LCB consent within 6 months"},
+            {"item": "Standard Deposit Escrow Split", "unit": "percent", "fair_min": 10.0, "fair_max": 10.0, "notes": "Pay to advocates' joint stakeholder account, never vendor directly"},
+            {"item": "Spousal Consent (Matrimonial Property Act)", "unit": "requirement", "fair_min": 1, "fair_max": 1, "notes": "Mandatory check on all residential/matrimonial plots"},
+        ],
+    },
+    "freight": {
+        "niche": "freight",
+        "title": "2026 China & Dubai to Kenya Freight & CBM Benchmarks",
+        "country": "Kenya",
+        "currency": "KES",
+        "last_updated": "2026-12-14",
+        "web_tool": "https://global-auditor-api.onrender.com/docs",
+        "full_audit_endpoint": "https://global-auditor-api.onrender.com/audit/construction",
+        "items": [
+            {"item": "China to Nairobi Sea Freight (LCL, duties incl. consolidator)", "unit": "CBM", "fair_min": 58000, "fair_max": 70000, "notes": "Heavy cargo >400kg/CBM may attract surcharge"},
+            {"item": "China to Nairobi Air Cargo (General Goods)", "unit": "kg", "fair_min": 1550, "fair_max": 1850, "notes": "Billed on max(actual, L*W*H/6000)"},
+            {"item": "China to Nairobi Air Cargo (Electronics / DG)", "unit": "kg", "fair_min": 2300, "fair_max": 2700, "notes": "Batteries/liquids restricted on standard air"},
+        ],
+    },
+    "lease": {
+        "niche": "lease",
+        "title": "2026 Kenya Commercial Lease & Tenancy Benchmarks",
+        "country": "Kenya",
+        "currency": "KES",
+        "last_updated": "2026-12-14",
+        "web_tool": "https://global-auditor-api.onrender.com/docs",
+        "full_audit_endpoint": "https://global-auditor-api.onrender.com/audit/lease",
+        "items": [
+            {"item": "Annual Rent Escalation (Nairobi Commercial)", "unit": "percent_per_year", "fair_min": 5.0, "fair_max": 7.5, "notes": "Flag >=10% annual compounding"},
+            {"item": "Security Deposit", "unit": "months", "fair_min": 2, "fair_max": 3, "notes": "Verify refund timeline (30-60 days) & interest terms"},
+            {"item": "Cap 301 Protected Tenancy Threshold", "unit": "years", "fair_min": 0, "fair_max": 5, "notes": "Leases <=5 years without break clause trigger Cap 301"},
+        ],
+    },
+}
+
+
+@app.get("/benchmarks")
+async def list_benchmarks():
+    return {
+        "country": "Kenya",
+        "currency": "KES",
+        "last_updated": "2026-12-14",
+        "niches": list(KENYA_BENCHMARKS_2026.keys()),
+        "openapi_schema": "https://global-auditor-api.onrender.com/openapi.json",
+    }
+
+
+@app.get("/benchmarks/{niche}")
+async def get_benchmark(niche: str):
+    key = niche.strip().lower()
+    if key not in KENYA_BENCHMARKS_2026:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Unknown niche '{niche}'. Available: {', '.join(KENYA_BENCHMARKS_2026.keys())}",
+        )
+    return KENYA_BENCHMARKS_2026[key]
