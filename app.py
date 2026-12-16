@@ -39,9 +39,9 @@ from admin_dashboard import install_dashboard
 install_gateway(app)
 install_dashboard(app)
 
-PRIMARY_MODEL = "gemini-3.8-flash"
-FALLBACK_MODEL = "gemini-3.5-flash-lite"
-MODEL_CHAIN = (PRIMARY_MODEL, FALLBACK_MODEL, "gemini-2.5-flash", "gemini-2.5-flash-lite")
+PRIMARY_MODEL = "gemini-2.0-flash"
+FALLBACK_MODEL = "gemini-2.0-flash-lite"
+MODEL_CHAIN = (PRIMARY_MODEL, FALLBACK_MODEL, "gemini-1.5-flash", "gemini-1.5-pro")
 MAX_INLINE_BYTES = 20 * 1024 * 1024
 MAX_HTML_CHARS = 180_000
 MAX_SITE_AUDIT_CHARS = 12_000
