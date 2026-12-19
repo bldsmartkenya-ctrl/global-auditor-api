@@ -84,6 +84,16 @@ class PaystackUnlockRequest(BaseModel):
     email: Optional[str] = Field(default=None, description="Optional customer email")
 
 
+class PaystackInitializeRequest(BaseModel):
+    email: str = Field(..., description="Customer email")
+    amount_kes: int = Field(..., description="Amount in KES (e.g. 500 for KES 500)")
+    product_id: str = Field(..., description="Product identifier")
+    product_title: str = Field(..., description="Product title")
+    reference: str = Field(..., description="Unique transaction reference")
+    callback_url: Optional[str] = Field(default=None, description="Callback URL after payment")
+    metadata: Optional[dict] = Field(default_factory=dict, description="Additional metadata")
+
+
 PROMPTS = {
     "construction": (
         "You are a global construction, real estate & tender document parser. "
@@ -651,7 +661,6 @@ async def get_benchmark(niche: str):
         )
     return KENYA_BENCHMARKS_2026[key]
 
-
 KENYA_BENCHMARKS_2026 = {
     "construction": {
         "niche": "construction",
@@ -754,3 +763,52 @@ async def get_benchmark(niche: str):
             detail=f"Unknown niche '{niche}'. Available: {', '.join(KENYA_BENCHMARKS_2026.keys())}",
         )
     return KENYA_BENCHMARKS_2026[key]
+
+
+@app.post("/paystack/initialize")
+async def paystack_initialize(req: PaystackInitializeRequest):
+    paystack_secret = os.getenv("PAYSTACK_SECRET_KEY", "").strip()
+    if not paystack_secret:
+        raise HTTPException(status_code=500, detail="Missing PAYSTACK_SECRET_KEY environment variable.")
+
+    amount_kobo = req.amount_kes * 100  # Paystack uses kobo (minor unit)
+
+    payload = {
+        "email": req.email,
+        "amount": amount_kobo,
+        "currency": "KES",
+        "reference": req.reference,
+        "callback_url": req.callback_url or "https://buildsmart-systems.pages.dev/",
+        "metadata": {
+            "product_id": req.product_id,
+            "product_title": req.product_title,
+            "amount_kes": req.amount_kes,
+            **req.metadata,
+        },
+    }
+
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        ps_resp = await client.post(
+            "https://api.paystack.co/transaction/initialize",
+            headers={
+                "Authorization": f"Bearer {paystack_secret}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+        )
+        ps_data = ps_resp.json() if ps_resp.content else {}
+
+    if not ps_resp.is_success or not ps_data.get("status"):
+        raise HTTPException(
+            status_code=400,
+            detail=ps_data.get("message", "Paystack initialization failed"),
+        )
+
+    data = ps_data.get("data", {})
+    return {
+        "ok": True,
+        "reference": data.get("reference", req.reference),
+        "authorization_url": data.get("authorization_url"),
+        "access_code": data.get("access_code"),
+        "amount_kes": req.amount_kes,
+    }
