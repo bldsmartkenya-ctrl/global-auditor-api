@@ -40,6 +40,19 @@ install_gateway(app)
 install_dashboard(app)
 
 PRIMARY_MODEL = "gemini-2.0-flash"
+
+_GEMINI_KEY_CONFIGURED = bool(os.getenv("GEMINI_API_KEY", "").strip())
+
+
+@app.on_event("startup")
+async def _startup_key_check() -> None:
+    if not _GEMINI_KEY_CONFIGURED:
+        print(
+            "[WARN] GEMINI_API_KEY is not set in the environment. "
+            "All /audit endpoints will return 502 until a valid Google Gemini API key "
+            "is configured as the GEMINI_API_KEY env var on Render, or passed via "
+            "the x-gemini-api-key header / gemini_api_key request field."
+        )
 FALLBACK_MODEL = "gemini-2.0-flash-lite"
 MODEL_CHAIN = (PRIMARY_MODEL, FALLBACK_MODEL, "gemini-1.5-flash", "gemini-1.5-pro")
 MAX_INLINE_BYTES = 20 * 1024 * 1024
@@ -201,6 +214,16 @@ async def _run_audit(domain: str, req: AuditRequest, header_key: Optional[str]) 
         except Exception as exc:
             last_err = exc
             msg = str(exc).lower()
+            if any(k in msg for k in ("401", "unauthenticated", "api key not valid", "invalid api key")):
+                raise HTTPException(
+                    status_code=502,
+                    detail=(
+                        "Model error: invalid or missing GEMINI_API_KEY. "
+                        "Configure a valid Google Gemini API key as the GEMINI_API_KEY "
+                        "env var on the Render dashboard (global-auditor-api service), "
+                        "or pass it via the x-gemini-api-key header / gemini_api_key field."
+                    ),
+                )
             if any(k in msg for k in ("503", "429", "unavailable", "resource_exhausted", "overloaded")):
                 await asyncio.sleep(1.5 if idx == 0 else 0.5)
                 continue
