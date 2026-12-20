@@ -6,9 +6,13 @@ from typing import Any, Dict, List, Optional
 
 import asyncpg
 import httpx
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+
+from cdp_gate import has_paid
+from jws_signer import sign_payload_optional
 
 app = FastAPI(
     title="5-in-1 Global AI Quote, Bill & Contract Auditor API",
@@ -36,6 +40,40 @@ from admin_dashboard import install_dashboard
 
 install_gateway(app)
 install_dashboard(app)
+
+
+def _attach_signature(result: dict) -> dict:
+    """Attach a JWS-ES256 signature to an audit result when the key is configured."""
+    result = dict(result) if isinstance(result, dict) else {"data": result}
+    try:
+        result["signature"] = sign_payload_optional(result)
+    except Exception:
+        result["signature"] = None
+    return result
+
+
+@app.middleware("http")
+async def agentic_payment_gate(request: Request, call_next):
+    """CDP Sandbox payment gate: /audit/* requires a paid agent wallet.
+
+    The requesting agent must present `x-agent-wallet` and have sent the
+    required testnet USDC (Base Sepolia) to the API wallet (cdp_gate.has_paid).
+    Fail closed: no payment, no audit data.
+    """
+    path = request.url.path
+    if request.method == "POST" and path.startswith("/audit/"):
+        agent_wallet = request.headers.get("x-agent-wallet", "").strip()
+        if not agent_wallet:
+            return JSONResponse({"detail": "Missing x-agent-wallet header"}, status_code=400)
+        if not has_paid(agent_wallet):
+            return JSONResponse(
+                {
+                    "detail": "Payment required: send 0.1 testnet USDC to the API wallet "
+                    "(Base Sepolia) and include the x-agent-wallet header."
+                },
+                status_code=402,
+            )
+    return await call_next(request)
 
 PRIMARY_MODEL = "nemotron-3.5-super-vl-120b"
 FALLBACK_MODEL = "nemotron-3.5-super-vl-120b"
@@ -298,23 +336,27 @@ async def health():
 
 @app.post("/audit/construction")
 async def audit_construction(req: AuditRequest, x_nvidia_api_key: Optional[str] = Header(default=None)):
-    return await _run_audit("construction", req, x_nvidia_api_key)
+    return _attach_signature(await _run_audit("construction", req, x_nvidia_api_key))
+
 
 @app.post("/audit/mechanic")
 async def audit_mechanic(req: AuditRequest, x_nvidia_api_key: Optional[str] = Header(default=None)):
-    return await _run_audit("mechanic", req, x_nvidia_api_key)
+    return _attach_signature(await _run_audit("mechanic", req, x_nvidia_api_key))
+
 
 @app.post("/audit/solar")
 async def audit_solar(req: AuditRequest, x_nvidia_api_key: Optional[str] = Header(default=None)):
-    return await _run_audit("solar", req, x_nvidia_api_key)
+    return _attach_signature(await _run_audit("solar", req, x_nvidia_api_key))
+
 
 @app.post("/audit/medical")
 async def audit_medical(req: AuditRequest, x_nvidia_api_key: Optional[str] = Header(default=None)):
-    return await _run_audit("medical", req, x_nvidia_api_key)
+    return _attach_signature(await _run_audit("medical", req, x_nvidia_api_key))
+
 
 @app.post("/audit/lease")
 async def audit_lease(req: AuditRequest, x_nvidia_api_key: Optional[str] = Header(default=None)):
-    return await _run_audit("lease", req, x_nvidia_api_key)
+    return _attach_signature(await _run_audit("lease", req, x_nvidia_api_key))
 
 
 @app.post("/webhook/site-live-audit")

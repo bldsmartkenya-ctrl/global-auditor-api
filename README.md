@@ -11,7 +11,7 @@
 Add these in Render -> `global-auditor-api` -> **Environment**:
 1. `DATABASE_URL` — your Postgres connection string (same DB where you ran `schema.sql`)
 2. `ADMIN_KEY` — a strong secret password/token you choose for `/dashboard`
-3. `NVIDIA_API_KEY` — your NVIDIA NIM API key (get from build.nvidia.com)
+3. `GEMINI_API_KEY` — already set
 
 ## Deploy & Open
 1. Copy these 5 files into `C:\Users\Bonivee\global-auditor-api`, commit, and `git push`.
