@@ -52,26 +52,124 @@ def _attach_signature(result: dict) -> dict:
     return result
 
 
+async def _paystack_server_initialize(email: str, amount_kes: int, reference: str, metadata: dict):
+    """Server-side Paystack transaction initialization (secret key never exposed to frontend)."""
+    paystack_secret = os.getenv("PAYSTACK_SECRET_KEY", "").strip()
+    if not paystack_secret:
+        raise HTTPException(status_code=500, detail="Missing PAYSTACK_SECRET_KEY environment variable.")
+
+    amount_kobo = amount_kes * 100  # Paystack minor unit
+    payload = {
+        "email": email,
+        "amount": amount_kobo,
+        "currency": "KES",
+        "reference": reference,
+        "callback_url": "https://global-auditor-api.onrender.com/webhook/paystack-unlock-audit",
+        "metadata": metadata,
+    }
+
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        ps_resp = await client.post(
+            "https://api.paystack.co/transaction/initialize",
+            headers={"Authorization": f"Bearer {paystack_secret}", "Content-Type": "application/json"},
+            json=payload,
+        )
+        ps_data = ps_resp.json() if ps_resp.content else {}
+
+    if not ps_resp.is_success or not ps_data.get("status"):
+        raise HTTPException(
+            status_code=400,
+            detail=ps_data.get("message", "Paystack initialization failed"),
+        )
+
+    data = ps_data.get("data", {})
+    return {
+        "reference": data.get("reference", reference),
+        "authorization_url": data.get("authorization_url"),
+        "access_code": data.get("access_code"),
+        "amount_kes": amount_kes,
+    }
+
+
+async def _audit_and_create_payment(domain: str, req: AuditRequest, x_nvidia_api_key: Optional[str], customer_email: str):
+    """Human door (KES): run audit, store locked result, create Paystack payment link (KES 1000)."""
+    result = await _run_audit(domain, req, x_nvidia_api_key)
+
+    conn = await _get_db_conn()
+    try:
+        row = await conn.fetchrow(
+            """
+            INSERT INTO audits (niche, country, currency, raw)
+            VALUES ($1, $2, $3, $4::jsonb)
+            RETURNING id, access_token
+            """,
+            domain, req.country, req.currency, json.dumps(result),
+        )
+        audit_id = row["id"]
+        access_token = str(row["access_token"])
+    finally:
+        await conn.close()
+
+    amount_kes = 1000
+    reference = f"audit-{audit_id}-{int(asyncio.get_event_loop().time() * 1000)}"
+
+    paystack_result = await _paystack_server_initialize(
+        email=customer_email,
+        amount_kes=amount_kes,
+        reference=reference,
+        metadata={"audit_id": audit_id, "niche": domain, "customer_email": customer_email},
+    )
+
+    return {
+        "locked": True,
+        "audit_id": audit_id,
+        "access_token": access_token,
+        "reference": reference,
+        "amount_kes": amount_kes,
+        "currency": "KES",
+        "payment_url": paystack_result["authorization_url"],
+        "teaser": _build_teaser(result, req.currency),
+        "message": "Payment required to unlock full audit. Pay via Paystack (M-Pesa / Card).",
+    }
+
+
 @app.middleware("http")
 async def agentic_payment_gate(request: Request, call_next):
-    """CDP Sandbox payment gate: /audit/* requires a paid agent wallet.
+    """Dual-door payment gate for /audit/* endpoints.
 
-    The requesting agent must present `x-agent-wallet` and have sent the
-    required testnet USDC (Base Sepolia) to the API wallet (cdp_gate.has_paid).
-    Fail closed: no payment, no audit data.
+    Door 1 - AI agents (crypto): header `x-agent-wallet` -> check 0.1 testnet USDC
+    on Base Sepolia via cdp_gate.has_paid. Fail closed (402) if unpaid.
+
+    Door 2 - Humans (KES): header `x-customer-email` -> allow through to handler,
+    which creates a Paystack payment link (KES 1000) and returns a locked teaser.
+
+    No headers -> 400.
     """
     path = request.url.path
     if request.method == "POST" and path.startswith("/audit/"):
         agent_wallet = request.headers.get("x-agent-wallet", "").strip()
-        if not agent_wallet:
-            return JSONResponse({"detail": "Missing x-agent-wallet header"}, status_code=400)
-        if not has_paid(agent_wallet):
+        customer_email = request.headers.get("x-customer-email", "").strip()
+
+        if agent_wallet:
+            # AI agent door - crypto gate (testnet USDC)
+            if not has_paid(agent_wallet):
+                return JSONResponse(
+                    {
+                        "detail": "Payment required: send 0.1 testnet USDC to the API wallet "
+                        "(Base Sepolia) and include the x-agent-wallet header."
+                    },
+                    status_code=402,
+                )
+        elif customer_email:
+            # Human door - Paystack (real KES). Allow through to handler.
+            pass
+        else:
             return JSONResponse(
                 {
-                    "detail": "Payment required: send 0.1 testnet USDC to the API wallet "
-                    "(Base Sepolia) and include the x-agent-wallet header."
+                    "detail": "Provide x-agent-wallet (AI agents, testnet USDC) or "
+                    "x-customer-email (humans, KES via Paystack)."
                 },
-                status_code=402,
+                status_code=400,
             )
     return await call_next(request)
 
@@ -335,27 +433,67 @@ async def health():
 
 
 @app.post("/audit/construction")
-async def audit_construction(req: AuditRequest, x_nvidia_api_key: Optional[str] = Header(default=None)):
+async def audit_construction(
+    request: Request,
+    req: AuditRequest,
+    x_nvidia_api_key: Optional[str] = Header(default=None),
+    x_agent_wallet: Optional[str] = Header(default=None),
+    x_customer_email: Optional[str] = Header(default=None),
+):
+    if x_customer_email:
+        return await _audit_and_create_payment("construction", req, x_nvidia_api_key, x_customer_email)
     return _attach_signature(await _run_audit("construction", req, x_nvidia_api_key))
 
 
 @app.post("/audit/mechanic")
-async def audit_mechanic(req: AuditRequest, x_nvidia_api_key: Optional[str] = Header(default=None)):
+async def audit_mechanic(
+    request: Request,
+    req: AuditRequest,
+    x_nvidia_api_key: Optional[str] = Header(default=None),
+    x_agent_wallet: Optional[str] = Header(default=None),
+    x_customer_email: Optional[str] = Header(default=None),
+):
+    if x_customer_email:
+        return await _audit_and_create_payment("mechanic", req, x_nvidia_api_key, x_customer_email)
     return _attach_signature(await _run_audit("mechanic", req, x_nvidia_api_key))
 
 
 @app.post("/audit/solar")
-async def audit_solar(req: AuditRequest, x_nvidia_api_key: Optional[str] = Header(default=None)):
+async def audit_solar(
+    request: Request,
+    req: AuditRequest,
+    x_nvidia_api_key: Optional[str] = Header(default=None),
+    x_agent_wallet: Optional[str] = Header(default=None),
+    x_customer_email: Optional[str] = Header(default=None),
+):
+    if x_customer_email:
+        return await _audit_and_create_payment("solar", req, x_nvidia_api_key, x_customer_email)
     return _attach_signature(await _run_audit("solar", req, x_nvidia_api_key))
 
 
 @app.post("/audit/medical")
-async def audit_medical(req: AuditRequest, x_nvidia_api_key: Optional[str] = Header(default=None)):
+async def audit_medical(
+    request: Request,
+    req: AuditRequest,
+    x_nvidia_api_key: Optional[str] = Header(default=None),
+    x_agent_wallet: Optional[str] = Header(default=None),
+    x_customer_email: Optional[str] = Header(default=None),
+):
+    if x_customer_email:
+        return await _audit_and_create_payment("medical", req, x_nvidia_api_key, x_customer_email)
     return _attach_signature(await _run_audit("medical", req, x_nvidia_api_key))
 
 
 @app.post("/audit/lease")
-async def audit_lease(req: AuditRequest, x_nvidia_api_key: Optional[str] = Header(default=None)):
+async def audit_lease(
+    request: Request,
+    req: AuditRequest,
+    x_nvidia_api_key: Optional[str] = Header(default=None),
+    x_agent_wallet: Optional[str] = Header(default=None),
+    x_customer_email: Optional[str] = Header(default=None),
+):
+    if x_customer_email:
+        return await _audit_and_create_payment("lease", req, x_nvidia_api_key, x_customer_email)
     return _attach_signature(await _run_audit("lease", req, x_nvidia_api_key))
 
 
