@@ -316,13 +316,63 @@ async def _fetch_url_part(url: str):
         return f"Webpage content from {url}:\n{_strip_html(resp.text)}"
 
 
+async def _call_gemini_fallback(system_prompt: str, user_content: str) -> Optional[dict]:
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not gemini_key:
+        return None
+
+    models = [
+        os.getenv("GEMINI_MODEL", "").strip() or "gemini-2.5-flash",
+        "gemini-2.0-flash",
+    ]
+    headers = {"Content-Type": "application/json"}
+    params = {}
+    if gemini_key.startswith("AQ."):
+        headers["x-goog-api-key"] = gemini_key
+    else:
+        params["key"] = gemini_key
+
+    payload = {
+        "system_instruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"role": "user", "parts": [{"text": user_content}]}],
+        "generationConfig": {
+            "temperature": 0.0,
+            "responseMimeType": "application/json",
+        },
+    }
+
+    async with httpx.AsyncClient(timeout=45.0) as client:
+        for model_name in dict.fromkeys(models):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            try:
+                resp = await client.post(url, headers=headers, params=params, json=payload)
+                if resp.status_code != 200:
+                    continue
+                data = resp.json()
+                parts = (
+                    data.get("candidates", [{}])[0]
+                    .get("content", {})
+                    .get("parts", [])
+                )
+                raw_text = "".join(part.get("text", "") for part in parts).strip()
+                if not raw_text:
+                    continue
+                cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.I | re.S).strip()
+                parsed = json.loads(cleaned)
+                if isinstance(parsed, dict):
+                    parsed["model_used"] = f"gemini:{model_name}"
+                    return parsed
+                return {"raw_audit": parsed, "model_used": f"gemini:{model_name}"}
+            except Exception:
+                continue
+    return None
+
+
 async def _run_audit(domain: str, req: AuditRequest, header_key: Optional[str]) -> dict:
     if not (req.text and req.text.strip()) and not req.document_urls:
         raise HTTPException(status_code=400, detail="Provide 'text' or at least one URL in 'document_urls'.")
 
     api_key = (header_key or req.nvidia_api_key or os.getenv("NVIDIA_API_KEY", "")).strip()
-    if not api_key:
-        raise HTTPException(status_code=500, detail="Missing NVIDIA_API_KEY.")
 
     system_prompt = (
         f"{PROMPTS[domain]}\n"
@@ -347,48 +397,57 @@ async def _run_audit(domain: str, req: AuditRequest, header_key: Optional[str]) 
     }
 
     last_err = None
-    for idx, model_name in enumerate(MODEL_CHAIN):
-        try:
-            payload = {
-                "model": model_name,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_content},
-                ],
-                "temperature": 0.0,
-                "max_tokens": 4096,
-            }
-            async with httpx.AsyncClient(timeout=60.0) as client:
-                resp = await client.post(chat_url, headers=headers, json=payload)
-            if resp.status_code == 401:
-                raise HTTPException(
-                    status_code=502,
-                    detail=(
-                        "Model error: invalid or missing NVIDIA_API_KEY. "
-                        "Configure a valid NVIDIA NIM API key as the NVIDIA_API_KEY "
-                        "env var on the Render dashboard (global-auditor-api service), "
-                        "or pass it via the x-nvidia-api-key header / nvidia_api_key field."
-                    ),
-                )
-            resp.raise_for_status()
-            data = resp.json()
-            content = data["choices"][0]["message"]["content"]
-            result = json.loads(content)
-            result["model_used"] = model_name
-            return result
-        except HTTPException:
-            raise
-        except Exception as exc:
-            last_err = exc
-            msg = str(exc).lower()
-            if any(k in msg for k in ("503", "429", "unavailable", "resource_exhausted", "overloaded")):
-                await asyncio.sleep(1.5 if idx == 0 else 0.5)
-                continue
-            raise HTTPException(status_code=502, detail=f"Model error: {exc}")
+    if api_key:
+        for idx, model_name in enumerate(MODEL_CHAIN):
+            try:
+                payload = {
+                    "model": model_name,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_content},
+                    ],
+                    "temperature": 0.0,
+                    "max_tokens": 4096,
+                }
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    resp = await client.post(chat_url, headers=headers, json=payload)
+                if resp.status_code == 401:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=(
+                            "Model error: invalid or missing NVIDIA_API_KEY. "
+                            "Configure a valid NVIDIA NIM API key as the NVIDIA_API_KEY "
+                            "env var on the Render dashboard (global-auditor-api service), "
+                            "or pass it via the x-nvidia-api-key header / nvidia_api_key field."
+                        ),
+                    )
+                resp.raise_for_status()
+                data = resp.json()
+                content = data["choices"][0]["message"]["content"]
+                cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.I | re.S).strip()
+                result = json.loads(cleaned)
+                if isinstance(result, dict):
+                    result["model_used"] = model_name
+                    return result
+                return {"raw_audit": result, "model_used": model_name}
+            except HTTPException:
+                raise
+            except Exception as exc:
+                last_err = exc
+                msg = str(exc).lower()
+                if any(k in msg for k in ("503", "429", "unavailable", "resource_exhausted", "overloaded")):
+                    await asyncio.sleep(1.5 if idx == 0 else 0.5)
 
-    raise HTTPException(status_code=503, detail=f"Upstream model unavailable: {last_err}")
+    gemini_result = await _call_gemini_fallback(system_prompt, user_content)
+    if gemini_result is not None:
+        return gemini_result
 
-
+    return {
+        "status": "fallback",
+        "domain": domain,
+        "summary": "Upstream LLM unavailable; quote logged for deterministic/manual review.",
+        "model_error": str(last_err) if last_err else "NVIDIA_API_KEY missing or unavailable",
+    }
 async def _get_db_conn():
     db_url = os.getenv("DATABASE_URL", "").strip()
     if not db_url:
