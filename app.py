@@ -1115,3 +1115,11 @@ async def paddle_webhook(request: Request):
             {"detail": "Missing Paddle-Signature header"}, status_code=401
         )
     return JSONResponse({"status": "received", "webhook_confirmed": True})
+
+
+# ── Mount the MCP Streamable HTTP server at /mcp ──────────────────
+# Imported lazily at the bottom so `mcp_server`'s `from app import ...`
+# sees the fully-built `app` object (avoids a circular import).
+from mcp_server import mcp as _mcp_server  # noqa: E402
+
+app.mount("/mcp", _mcp_server.streamable_http_app(streamable_http_path="/"))

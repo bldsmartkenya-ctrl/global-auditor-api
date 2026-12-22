@@ -38,9 +38,11 @@ from app import (
     log_external_audit,
     save_lead,
 )
-
-from cdp_gate import has_paid
 from jws_signer import sign_payload_optional
+from cdp_gate import has_paid
+
+# httpx is used only by check_price to read from Supabase (read-only).
+import httpx  # noqa: E402  (imported late to keep stdlib imports grouped)
 
 mcp = MCPServer(
     name="global-auditor-api",
@@ -286,6 +288,140 @@ async def mcp_log_external_audit(
         raw=raw or {},
     )
     result = await log_external_audit(req)
+    return _signed(result)
+
+
+def _require_api_key(x_api_key: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Return an error dict if x_api_key is missing or wrong; None if cleared.
+
+    The expected key is read from the X_API_KEY environment variable (set on
+    the Render service). No key is ever logged or returned in results.
+    """
+    expected = os.getenv("X_API_KEY", "").strip()
+    if not expected:
+        return {
+            "error": "config_error",
+            "message": "MCP API key is not configured on the server.",
+        }
+    if not x_api_key or x_api_key.strip() != expected:
+        return {
+            "error": "api_key_required",
+            "message": "Provide a valid `x_api_key` to call this tool.",
+        }
+    return None
+
+
+async def _supabase_price_lookup(item: str, unit: str, county: str) -> Dict[str, Any]:
+    """Read-only lookup of a single price row from Supabase `prices` table.
+
+    Returns the most recent matching row. Never invents a price: if no row
+    exists, returns status "unknown".
+    """
+    supabase_url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not supabase_url or not service_key:
+        return {
+            "price_kes": None,
+            "source": None,
+            "date_checked": None,
+            "status": "unknown",
+            "reason": "Supabase not configured on the server.",
+        }
+
+    # Staleness threshold: a price older than 30 days is "stale".
+    from datetime import date, timedelta
+    cutoff = (date.today() - timedelta(days=30)).isoformat()
+
+    # Read-only SELECT on the prices table, most recent row first.
+    filter_q = (
+        f"item=eq.{item}&unit=eq.{unit}&county=eq.{county}"
+        f"&select=price_kes,source,date_checked"
+        f"&order=date_checked.desc&limit=1"
+    )
+    url = f"{supabase_url}/rest/v1/prices?{filter_q}"
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+        "Accept": "application/json",
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.get(url, headers=headers)
+        if resp.status_code != 200:
+            return {
+                "price_kes": None,
+                "source": None,
+                "date_checked": None,
+                "status": "unknown",
+                "reason": f"Supabase lookup failed (HTTP {resp.status_code}).",
+            }
+        rows = resp.json()
+    except Exception as exc:  # network / config error -> never invent a price
+        return {
+            "price_kes": None,
+            "source": None,
+            "date_checked": None,
+            "status": "unknown",
+            "reason": f"Supabase lookup error: {exc}",
+        }
+
+    if not rows:
+        return {
+            "price_kes": None,
+            "source": None,
+            "date_checked": None,
+            "status": "unknown",
+            "reason": "No price found for this item/unit/county.",
+        }
+
+    row = rows[0]
+    price_kes = row.get("price_kes")
+    source = row.get("source")
+    date_checked = row.get("date_checked")
+
+    if price_kes is None or date_checked is None:
+        return {
+            "price_kes": None,
+            "source": source,
+            "date_checked": date_checked,
+            "status": "unknown",
+            "reason": "Price row is incomplete.",
+        }
+
+    status: str = "ok"
+    try:
+        checked = date.fromisoformat(str(date_checked))
+        if checked < date.fromisoformat(cutoff):
+            status = "stale"
+    except Exception:
+        status = "unknown"
+
+    return {
+        "price_kes": float(price_kes),
+        "source": source,
+        "date_checked": date_checked,
+        "status": status,
+    }
+
+
+@mcp.tool(name="check_price", description="Look up a benchmark price for an item/unit/county from the Supabase prices table (read-only). Requires a valid x_api_key.")
+async def mcp_check_price(
+    item: str,
+    unit: str,
+    county: str = "Nairobi",
+    x_api_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Check a benchmark price (read-only from Supabase `prices` table).
+
+    Requires `x_api_key` matching the server's X_API_KEY env var.
+    Returns price_kes, source, date_checked, and status (ok/stale/unknown).
+    Never invents a price: returns status "unknown" when no row matches.
+    """
+    blocked = _require_api_key(x_api_key)
+    if blocked:
+        return _signed(blocked)
+    result = await _supabase_price_lookup(item, unit, county)
     return _signed(result)
 
 
