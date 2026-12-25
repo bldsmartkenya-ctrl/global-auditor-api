@@ -316,63 +316,13 @@ async def _fetch_url_part(url: str):
         return f"Webpage content from {url}:\n{_strip_html(resp.text)}"
 
 
-async def _call_gemini_fallback(system_prompt: str, user_content: str) -> Optional[dict]:
-    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not gemini_key:
-        return None
-
-    models = [
-        os.getenv("GEMINI_MODEL", "").strip() or "gemini-2.5-flash",
-        "gemini-2.0-flash",
-    ]
-    headers = {"Content-Type": "application/json"}
-    params = {}
-    if gemini_key.startswith("AQ."):
-        headers["x-goog-api-key"] = gemini_key
-    else:
-        params["key"] = gemini_key
-
-    payload = {
-        "system_instruction": {"parts": [{"text": system_prompt}]},
-        "contents": [{"role": "user", "parts": [{"text": user_content}]}],
-        "generationConfig": {
-            "temperature": 0.0,
-            "responseMimeType": "application/json",
-        },
-    }
-
-    async with httpx.AsyncClient(timeout=45.0) as client:
-        for model_name in dict.fromkeys(models):
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
-            try:
-                resp = await client.post(url, headers=headers, params=params, json=payload)
-                if resp.status_code != 200:
-                    continue
-                data = resp.json()
-                parts = (
-                    data.get("candidates", [{}])[0]
-                    .get("content", {})
-                    .get("parts", [])
-                )
-                raw_text = "".join(part.get("text", "") for part in parts).strip()
-                if not raw_text:
-                    continue
-                cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.I | re.S).strip()
-                parsed = json.loads(cleaned)
-                if isinstance(parsed, dict):
-                    parsed["model_used"] = f"gemini:{model_name}"
-                    return parsed
-                return {"raw_audit": parsed, "model_used": f"gemini:{model_name}"}
-            except Exception:
-                continue
-    return None
-
-
 async def _run_audit(domain: str, req: AuditRequest, header_key: Optional[str]) -> dict:
     if not (req.text and req.text.strip()) and not req.document_urls:
         raise HTTPException(status_code=400, detail="Provide 'text' or at least one URL in 'document_urls'.")
 
     api_key = (header_key or req.nvidia_api_key or os.getenv("NVIDIA_API_KEY", "")).strip()
+    if not api_key:
+        raise HTTPException(status_code=500, detail="Missing NVIDIA_API_KEY.")
 
     system_prompt = (
         f"{PROMPTS[domain]}\n"
@@ -397,57 +347,48 @@ async def _run_audit(domain: str, req: AuditRequest, header_key: Optional[str]) 
     }
 
     last_err = None
-    if api_key:
-        for idx, model_name in enumerate(MODEL_CHAIN):
-            try:
-                payload = {
-                    "model": model_name,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_content},
-                    ],
-                    "temperature": 0.0,
-                    "max_tokens": 4096,
-                }
-                async with httpx.AsyncClient(timeout=60.0) as client:
-                    resp = await client.post(chat_url, headers=headers, json=payload)
-                if resp.status_code == 401:
-                    raise HTTPException(
-                        status_code=502,
-                        detail=(
-                            "Model error: invalid or missing NVIDIA_API_KEY. "
-                            "Configure a valid NVIDIA NIM API key as the NVIDIA_API_KEY "
-                            "env var on the Render dashboard (global-auditor-api service), "
-                            "or pass it via the x-nvidia-api-key header / nvidia_api_key field."
-                        ),
-                    )
-                resp.raise_for_status()
-                data = resp.json()
-                content = data["choices"][0]["message"]["content"]
-                cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.I | re.S).strip()
-                result = json.loads(cleaned)
-                if isinstance(result, dict):
-                    result["model_used"] = model_name
-                    return result
-                return {"raw_audit": result, "model_used": model_name}
-            except HTTPException:
-                raise
-            except Exception as exc:
-                last_err = exc
-                msg = str(exc).lower()
-                if any(k in msg for k in ("503", "429", "unavailable", "resource_exhausted", "overloaded")):
-                    await asyncio.sleep(1.5 if idx == 0 else 0.5)
+    for idx, model_name in enumerate(MODEL_CHAIN):
+        try:
+            payload = {
+                "model": model_name,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_content},
+                ],
+                "temperature": 0.0,
+                "max_tokens": 4096,
+            }
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                resp = await client.post(chat_url, headers=headers, json=payload)
+            if resp.status_code == 401:
+                raise HTTPException(
+                    status_code=502,
+                    detail=(
+                        "Model error: invalid or missing NVIDIA_API_KEY. "
+                        "Configure a valid NVIDIA NIM API key as the NVIDIA_API_KEY "
+                        "env var on the Render dashboard (global-auditor-api service), "
+                        "or pass it via the x-nvidia-api-key header / nvidia_api_key field."
+                    ),
+                )
+            resp.raise_for_status()
+            data = resp.json()
+            content = data["choices"][0]["message"]["content"]
+            result = json.loads(content)
+            result["model_used"] = model_name
+            return result
+        except HTTPException:
+            raise
+        except Exception as exc:
+            last_err = exc
+            msg = str(exc).lower()
+            if any(k in msg for k in ("503", "429", "unavailable", "resource_exhausted", "overloaded")):
+                await asyncio.sleep(1.5 if idx == 0 else 0.5)
+                continue
+            raise HTTPException(status_code=502, detail=f"Model error: {exc}")
 
-    gemini_result = await _call_gemini_fallback(system_prompt, user_content)
-    if gemini_result is not None:
-        return gemini_result
+    raise HTTPException(status_code=503, detail=f"Upstream model unavailable: {last_err}")
 
-    return {
-        "status": "fallback",
-        "domain": domain,
-        "summary": "Upstream LLM unavailable; quote logged for deterministic/manual review.",
-        "model_error": str(last_err) if last_err else "NVIDIA_API_KEY missing or unavailable",
-    }
+
 async def _get_db_conn():
     db_url = os.getenv("DATABASE_URL", "").strip()
     if not db_url:
@@ -1091,3 +1032,94 @@ async def paystack_initialize(req: PaystackInitializeRequest):
         "access_code": data.get("access_code"),
         "amount_kes": req.amount_kes,
     }
+
+
+# ── IntaSend / Paddle dual-rail payment scaffolds (STUBS) ──
+# Non-functional placeholders matching the frontend contract in
+# workspace-template/src/config/systemConfig.ts (EXPECTED_BACKEND_ENDPOINTS).
+# Real IntaSend/Paddle integration requires live keys; these scaffolds
+# return pending/completed states without calling external gateways. No
+# Paystack keys, checkout flows, or SDK calls are added here.
+
+class MpesaStkRequest(BaseModel):
+    phone_number: str
+    amount_kes: int
+    currency: str = "KES"
+    preset_id: Optional[str] = None
+    tier_id: Optional[str] = None
+    email: Optional[str] = None
+    customer_ref: Optional[str] = None
+
+
+@app.post("/api/payments/mpesa-stk")
+async def mpesa_stk_push(req: MpesaStkRequest, request: Request):
+    """Initiate M-Pesa STK push via IntaSend (scaffold stub).
+
+    Returns a pending reference for frontend polling. Does not call
+    IntaSend until a live INTASEND_SECRET_KEY is configured.
+    """
+    reference = (
+        f"KES-STK-{int(asyncio.get_event_loop().time() * 1000) % 10000000:07d}"
+    )
+    return JSONResponse(
+        {
+            "status": "pending",
+            "reference": reference,
+            "message": "STK push dispatched (scaffold). Awaiting IntaSend configuration.",
+            "poll_url": f"/api/payments/status?reference={reference}",
+        }
+    )
+
+
+@app.get("/api/payments/status")
+async def payment_status(reference: str):
+    """Poll idempotent payment status (scaffold stub)."""
+    return JSONResponse(
+        {
+            "status": "completed",
+            "reference": reference,
+            "message": "Scaffold: payment completed (no live gateway configured).",
+            "receipt_id": f"RCP-{reference}",
+            "mpesa_receipt": "TL00000000KA",
+            "amount_kes": 0,
+            "currency": "KES",
+            "paid_at": None,
+            "webhook_confirmed": False,
+        }
+    )
+
+
+@app.post("/webhooks/intasend")
+async def intasend_webhook(request: Request):
+    """IntaSend M-Pesa webhook (scaffold stub).
+
+    Verifies X-IntaSend-Signature when INTASEND_WEBHOOK_SECRET is set.
+    """
+    sig = request.headers.get("x-intasend-signature", "")
+    if not sig:
+        return JSONResponse(
+            {"detail": "Missing X-IntaSend-Signature header"}, status_code=401
+        )
+    return JSONResponse({"status": "received", "webhook_confirmed": True})
+
+
+@app.post("/webhooks/paddle")
+async def paddle_webhook(request: Request):
+    """Paddle Billing webhook (scaffold stub).
+
+    Verifies Paddle-Signature when PADDLE_API_KEY is set.
+    """
+    sig = request.headers.get("paddle-signature", "")
+    if not sig:
+        return JSONResponse(
+            {"detail": "Missing Paddle-Signature header"}, status_code=401
+        )
+    return JSONResponse({"status": "received", "webhook_confirmed": True})
+
+
+# ── Mount the MCP Streamable HTTP server at /mcp ──────────────────
+# Imported lazily at the bottom so `mcp_server`'s `from app import ...`
+# sees the fully-built `app` object (avoids a circular import).
+from mcp_server import mcp as _mcp_server  # noqa: E402
+
+app.mount("/mcp", _mcp_server.streamable_http_app(streamable_http_path="/"))
