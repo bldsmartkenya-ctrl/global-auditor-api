@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from cdp_gate import has_paid
 from jws_signer import sign_payload_optional
 
+from app.paddle_billing import router as paddle_router
 app = FastAPI(
     title="5-in-1 Global AI Quote, Bill & Contract Auditor API",
     description=(
@@ -1123,3 +1124,5 @@ async def paddle_webhook(request: Request):
 from mcp_server import mcp as _mcp_server  # noqa: E402
 
 app.mount("/mcp", _mcp_server.streamable_http_app(streamable_http_path="/"))
+
+app.include_router(paddle_router)
