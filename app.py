@@ -174,9 +174,14 @@ async def agentic_payment_gate(request: Request, call_next):
             )
     return await call_next(request)
 
-PRIMARY_MODEL = "nemotron-3.5-super-vl-120b"
-FALLBACK_MODEL = "nemotron-3.5-super-vl-120b"
-MODEL_CHAIN = (PRIMARY_MODEL, FALLBACK_MODEL)
+MODEL_CHAIN = (
+    "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "deepseek-ai/deepseek-v4.1-flash",
+    "moonshotai/kimi-k3.1-pro",
+    "minimaxai/minimax-m3.1-flash",
+    "z-ai/glm-5.3",
+)
 
 _NVIDIA_KEY_CONFIGURED = bool(os.getenv("NVIDIA_API_KEY", "").strip())
 
