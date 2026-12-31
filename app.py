@@ -174,9 +174,10 @@ async def agentic_payment_gate(request: Request, call_next):
             )
     return await call_next(request)
 
-PRIMARY_MODEL = "nemotron-3.5-super-vl-120b"
-FALLBACK_MODEL = "nemotron-3.5-super-vl-120b"
+PRIMARY_MODEL = "meta/llama-3.3-70b-instruct"
+FALLBACK_MODEL = "meta/llama-3.3-70b-instruct"
 MODEL_CHAIN = (PRIMARY_MODEL, FALLBACK_MODEL)
+NVIDIA_NIM_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 
 _NVIDIA_KEY_CONFIGURED = bool(os.getenv("NVIDIA_API_KEY", "").strip())
 
@@ -339,8 +340,6 @@ async def _run_audit(domain: str, req: AuditRequest, header_key: Optional[str]) 
     for url in req.document_urls[:5]:
         user_content += f"\n{await _fetch_url_part(url)}\n"
 
-    base_url = "https://integrate.api.nvidia.com/v1"
-    chat_url = f"{base_url}/chat/completions"
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -358,9 +357,10 @@ async def _run_audit(domain: str, req: AuditRequest, header_key: Optional[str]) 
                 ],
                 "temperature": 0.0,
                 "max_tokens": 4096,
+                "stream": False,
             }
             async with httpx.AsyncClient(timeout=60.0) as client:
-                resp = await client.post(chat_url, headers=headers, json=payload)
+                resp = await client.post(NVIDIA_NIM_URL, headers=headers, json=payload)
             if resp.status_code == 401:
                 raise HTTPException(
                     status_code=502,
